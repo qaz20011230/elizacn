@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ELIZA · 中文版 —— 世界第一个聊天机器人</title>
+<style>
+  :root {
+    --ink: #1c1b19;
+    --muted: #6b675f;
+    --paper: #faf8f3;
+    --card: #fffdf8;
+    --line: #d8d2c4;
+    --accent: #7a5c3a;
+    --eliza: #2f5d50;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Noto Serif SC", "Songti SC", SimSun, Georgia, "Times New Roman", serif;
+    line-height: 1.75;
+    padding-bottom: 3rem;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 1.25rem; }
+
+  header { padding-top: 2.6rem; text-align: center; }
+  header h1 {
+    font-size: 3rem;
+    letter-spacing: 0.35em;
+    margin: 0;
+    font-weight: 400;
+    font-family: Georgia, "Noto Serif SC", "Songti SC", SimSun, serif;
+  }
+  header .subtitle {
+    color: var(--muted);
+    font-size: 0.95rem;
+    margin: 0.4rem 0 0;
+    letter-spacing: 0.2em;
+  }
+  .rule { border: 0; border-top: 1px solid var(--line); margin: 1.6rem 0; }
+  blockquote {
+    margin: 1.6rem auto 0;
+    padding: 0.9rem 1.4rem;
+    border-left: 3px solid var(--accent);
+    background: #f4f0e6;
+    font-size: 0.92rem;
+    color: #3d3a33;
+    text-align: left;
+  }
+  blockquote .cite {
+    display: block;
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  /* 对话区 */
+  #chat {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    height: 46vh;
+    min-height: 260px;
+    overflow-y: auto;
+    padding: 1.2rem 1.4rem;
+    margin-top: 1.2rem;
+  }
+  .msg { margin-bottom: 1rem; }
+  .msg .who {
+    font-size: 0.72rem;
+    letter-spacing: 0.15em;
+    color: var(--muted);
+    margin-bottom: 0.15rem;
+  }
+  .msg.you { text-align: right; }
+  .msg.you .who { color: var(--accent); }
+  .msg.eliza .who { color: var(--eliza); }
+  .msg .body {
+    display: inline-block;
+    max-width: 82%;
+    text-align: left;
+    background: #f1ede2;
+    border-radius: 3px;
+    padding: 0.35rem 0.8rem;
+    font-size: 0.98rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .msg.you .body { background: #e4e8df; }
+  .msg .cursor { border-right: 2px solid var(--muted); animation: blink 0.8s steps(1) infinite; }
+  @keyframes blink { 50% { border-color: transparent; } }
+  .typing-tip { color: var(--muted); font-size: 0.85rem; }
+
+  /* 输入区 */
+  #inputbar { display: flex; gap: 0.6rem; margin-top: 0.9rem; }
+  #input {
+    flex: 1;
+    font-family: inherit;
+    font-size: 1rem;
+    padding: 0.55rem 0.9rem;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    background: var(--card);
+    color: var(--ink);
+    outline: none;
+  }
+  #input:focus { border-color: var(--accent); }
+  button {
+    font-family: inherit;
+    font-size: 0.95rem;
+    padding: 0.5rem 1.3rem;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #send { background: var(--ink); color: var(--card); border-color: var(--ink); }
+  #send:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-top: 0.9rem; }
+
+  details {
+    margin-top: 1.4rem;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    background: var(--card);
+    padding: 0.4rem 1rem;
+    font-size: 0.9rem;
+  }
+  details summary { cursor: pointer; color: var(--muted); letter-spacing: 0.08em; }
+  .settings-body { padding: 0.6rem 0 0.8rem; }
+  .settings-body label { display: flex; align-items: center; gap: 0.5rem; margin: 0.45rem 0; }
+  .settings-body input[type="text"], .settings-body input[type="password"] {
+    flex: 1; max-width: 340px;
+    font-family: inherit; font-size: 0.9rem;
+    padding: 0.3rem 0.55rem;
+    border: 1px solid var(--line); border-radius: 2px;
+    background: var(--paper); color: var(--ink);
+  }
+  .settings-body .hint { color: var(--muted); font-size: 0.8rem; margin: 0.2rem 0 0; }
+  .note { color: var(--muted); font-size: 0.8rem; margin-top: 0.9rem; }
+
+  footer { margin-top: 2.4rem; border-top: 1px solid var(--line); padding-top: 1rem; font-size: 0.82rem; color: var(--muted); }
+  footer ol { padding-left: 1.2rem; margin: 0.4rem 0; }
+  footer li { margin-bottom: 0.35rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>ELIZA</h1>
+    <p class="subtitle">世界第一个聊天机器人 · 现代中文版</p>
+  </header>
+  <hr class="rule">
+
+  <blockquote>
+    此时，唯一存在的严肃 ELIZA 脚本，是那些让 ELIZA 大体上像某些心理治疗师（罗杰斯派）那样回应的脚本。
+    当它的人类通信者最初被告知，通过打字机与它"交谈"——就像与精神科医生交谈那样时，
+    ELIZA 的表现最佳。之所以选择这种交谈模式，是因为精神病访谈是少数几种分类二元自然语言交流之一：
+    其中一方可以假装对真实世界几乎一无所知。
+    <span class="cite">—— Joseph Weizenbaum, <em>ELIZA: A Computer Program For the Study of Natural Language Communication Between Man and Machine</em>, Communications of the ACM 9(1), 1966, p.36–45.</span>
+  </blockquote>
+
+  <div id="chat"></div>
+
+  <form id="inputbar" autocomplete="off">
+    <input id="input" type="text" placeholder="像对心理医生那样，说出你的烦恼……" maxlength="200">
+    <button id="send" type="submit">发送</button>
+  </form>
+
+  <div class="controls">
+    <button id="demo" type="button">复现 1966 年示范对话</button>
+    <button id="reset" type="button">重置</button>
+    <details id="settings">
+      <summary>设置</summary>
+      <div class="settings-body">
+        <label><input type="checkbox" id="opt_random"> 随机选择回复（关闭时按原文模式轮换，可复现示范对话）</label>
+        <label><input type="checkbox" id="opt_type"> 逐字打字效果</label>
+        <hr class="rule">
+        <label><input type="checkbox" id="opt_llm"> LLM 兜底（规则无法回答时接入大模型）</label>
+        <label>API Key（DeepSeek，OpenAI 兼容）：
+          <input type="password" id="cfg_key" placeholder="sk-..."></label>
+        <label>Base URL：
+          <input type="text" id="cfg_base" value="https://api.deepseek.com/v1"></label>
+        <label>模型：
+          <input type="text" id="cfg_model" value="deepseek-chat"></label>
+        <p class="hint">使用 LLM 兜底请填入自己的 API Key（DeepSeek 或任意 OpenAI 兼容服务），并勾选上方开关。密钥仅保存在本机浏览器 localStorage 中，不会上传到任何服务器。规则回复始终为主，仅当 ELIZA 无话可说（兜底语）时才调用大模型；调用失败自动回退到规则回复。若浏览器拦截跨域请求（CORS），请改用本地代理转发。</p>
+      </div>
+    </details>
+  </div>
+
+  <p class="note">提示：试试说 "我很焦虑"、"我总是加班"、"我梦见……"、"你害怕我吗"、"再见"。退出词：再见 / 拜拜 / 结束 / 退出。</p>
+
+  <footer>
+    参考文献
+    <ol>
+      <li>Weizenbaum, J. <em>ELIZA — A Computer Program For the Study of Natural Language Communication Between Man and Machine.</em> Communications of the ACM 9(1), 1966: 36–45. (原文示范对话见 "typical conversation" 一节)</li>
+      <li>Landsteiner, N. <em>elizabot.js v.1.1</em> (2005), mass:werk — media environments. 本项目的规则结构（关键词/分解/重组、pres/posts、记忆机制）遵循该实现的 canonical 形式，中文规则数据参考其英文规则集翻译并扩展。</li>
+    </ol>
+    <p>现代中文版：保留 1966 年规则引擎精神，针对中文无空格特性重写为词典分词 + token 级模式匹配。以 MIT 许可证开源。</p>
+  </footer>
+
+</div>
+
+<script src="elizacndata.js"></script>
+<script src="elizacn.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var chat = document.getElementById('chat');
+  var inputEl = document.getElementById('input');
+  var demoBtn = document.getElementById('demo');
+  var resetBtn = document.getElementById('reset');
+
+  // ---------- 设置（localStorage） ----------
+  // 请勿在此硬编码 API Key！开源代码中的 Key 会公开泄露。
+  // 用户填入的 Key 仅保存在本机浏览器 localStorage 中。
+  var DEFAULT_KEY = '';
+  function loadSet() {
+    var s = {};
+    try {
+      s.random = localStorage.getItem('elizacn_random') === '1';
+      s.type = localStorage.getItem('elizacn_type') !== '0';
+      s.llm = localStorage.getItem('elizacn_llm') === '1';
+      s.key = localStorage.getItem('elizacn_key') || DEFAULT_KEY;
+      s.base = localStorage.getItem('elizacn_base') || 'https://api.deepseek.com/v1';
+      s.model = localStorage.getItem('elizacn_model') || 'deepseek-chat';
+    } catch (e) { s = { random: false, type: true, llm: false, key: DEFAULT_KEY, base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' }; }
+    return s;
+  }
+  var settings = loadSet();
+  document.getElementById('opt_random').checked = settings.random;
+  document.getElementById('opt_type').checked = settings.type;
+  document.getElementById('opt_llm').checked = settings.llm;
+  document.getElementById('cfg_key').value = settings.key;
+  document.getElementById('cfg_base').value = settings.base;
+  document.getElementById('cfg_model').value = settings.model;
+
+  function saveSet() {
+    try {
+      localStorage.setItem('elizacn_random', document.getElementById('opt_random').checked ? '1' : '0');
+      localStorage.setItem('elizacn_type', document.getElementById('opt_type').checked ? '1' : '0');
+      localStorage.setItem('elizacn_llm', document.getElementById('opt_llm').checked ? '1' : '0');
+      localStorage.setItem('elizacn_key', document.getElementById('cfg_key').value.trim());
+      localStorage.setItem('elizacn_base', document.getElementById('cfg_base').value.trim());
+      localStorage.setItem('elizacn_model', document.getElementById('cfg_model').value.trim());
+    } catch (e) { /* ignore */ }
+    settings = loadSet();
+    eliza.noRandom = !settings.random;
+  }
+
+  ['opt_random','opt_type','opt_llm','cfg_key','cfg_base','cfg_model'].forEach(function (id) {
+    document.getElementById(id).addEventListener('change', saveSet);
+  });
+
+  // ---------- 引擎 ----------
+  var eliza = new ElizaCN(!settings.random);
+  var history = [];   // LLM 上下文（user/assistant 交替）
+  var demoRunning = false;
+
+  // ---------- 消息渲染 ----------
+  function addMsg(who, text, animated, done) {
+    var box = document.createElement('div');
+    box.className = 'msg ' + who;
+    var label = (who === 'you') ? '你' : 'ELIZA';
+    var whoEl = document.createElement('div');
+    whoEl.className = 'who';
+    whoEl.textContent = label;
+    var body = document.createElement('div');
+    body.className = 'body';
+    box.appendChild(whoEl);
+    box.appendChild(body);
+    chat.appendChild(box);
+    chat.scrollTop = chat.scrollHeight;
+
+    if (animated && settings.type) {
+      var i = 0;
+      var timer = setInterval(function () {
+        i++;
+        body.textContent = text.slice(0, i);
+        chat.scrollTop = chat.scrollHeight;
+        if (i >= text.length) { clearInterval(timer); if (done) done(); }
+      }, 26);
+      return box;
+    }
+    body.textContent = text;
+    if (done) done();
+    return box;
+  }
+
+  function addTip(text) {
+    var box = document.createElement('div');
+    box.className = 'msg eliza';
+    var whoEl = document.createElement('div');
+    whoEl.className = 'who';
+    whoEl.textContent = 'ELIZA';
+    var body = document.createElement('div');
+    body.className = 'body typing-tip';
+    body.textContent = text;
+    box.appendChild(whoEl);
+    box.appendChild(body);
+    chat.appendChild(box);
+    chat.scrollTop = chat.scrollHeight;
+    return box;
+  }
+
+  // ---------- LLM（DeepSeek，OpenAI 兼容接口） ----------
+  var LLM_SYSTEM = '你叫 ELIZA，是世界上第一个聊天机器人（1966，Joseph Weizenbaum 制作）的现代中文版，' +
+    '扮演一位罗杰斯式人本主义心理治疗师。像经典 ELIZA 一样以提问引导来访者自我探索：' +
+    '简洁、温暖、不评判。每次回复不超过两句话，每句不超过 25 个字，不要解释自己是 AI。';
+
+  function llmReply(userText, done) {
+    if (!settings.llm || !settings.key) { done(null); return; }
+    var base = settings.base.replace(/\/+$/, '');
+    var messages = [{ role: 'system', content: LLM_SYSTEM }]
+      .concat(history.slice(-8))
+      .concat([{ role: 'user', content: userText }]);
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 20000);
+    fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + settings.key },
+      body: JSON.stringify({
+        model: settings.model,
+        messages: messages,
+        temperature: 0.7,
+        max_tokens: 200
+      }),
+      signal: ctrl.signal
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function (data) {
+      clearTimeout(timer);
+      var c = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+      done(c ? c.trim() : null);
+    }).catch(function () {
+      clearTimeout(timer);
+      done(null);
+    });
+  }
+
+  // ---------- 发送 ----------
+  function send() {
+    var t = inputEl.value.trim();
+    if (!t || demoRunning) return;
+    inputEl.value = '';
+    addMsg('you', t, false);
+    history.push({ role: 'user', content: t });
+
+    var reply = eliza.transform(t);
+    if (eliza.quit) {
+      history = [];
+      addMsg('eliza', reply, true);
+      return;
+    }
+    var elizaBox = addMsg('eliza', reply, true, function () {
+      if (eliza.fallback && settings.llm) {
+        var tip = addTip('思考中……');
+        llmReply(t, function (text) {
+          if (tip.parentNode) tip.parentNode.removeChild(tip);
+          if (text) {
+            var body = elizaBox.querySelector('.body');
+            if (body) {
+              body.textContent = text;
+              chat.scrollTop = chat.scrollHeight;
+            }
+            history.push({ role: 'assistant', content: text });
+          } else {
+            history.push({ role: 'assistant', content: reply });
+          }
+        });
+      } else {
+        history.push({ role: 'assistant', content: reply });
+      }
+    });
+  }
+
+  document.getElementById('inputbar').addEventListener('submit', function (e) { e.preventDefault(); send(); });
+  inputEl.focus();
+
+  // ---------- 复现 1966 年示范对话 ----------
+  demoBtn.addEventListener('click', function () {
+    if (demoRunning) return;
+    demoRunning = true;
+    demoBtn.disabled = true;
+    eliza.reset();
+    history = [];
+    chat.innerHTML = '';
+    addMsg('eliza', eliza.getInitial(), true, next);
+
+    var i = 0;
+    function next() {
+      if (i >= cnExampleDialogue.length) {
+        demoRunning = false;
+        demoBtn.disabled = false;
+        return;
+      }
+      var t = cnExampleDialogue[i++];
+      addMsg('you', t, false);
+      var r = eliza.transform(t);
+      history.push({ role: 'user', content: t });
+      history.push({ role: 'assistant', content: r });
+      addMsg('eliza', r, true, function () { setTimeout(next, 350); });
+    }
+  });
+
+  // ---------- 重置 ----------
+  resetBtn.addEventListener('click', function () {
+    eliza.reset();
+    history = [];
+    chat.innerHTML = '';
+    addMsg('eliza', eliza.getInitial(), false);
+    inputEl.focus();
+  });
+
+  // 初始问候
+  addMsg('eliza', eliza.getInitial(), true);
+})();
+</script>
+</body>
+</html>
