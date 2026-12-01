@@ -92,6 +92,7 @@
   .msg .cursor { border-right: 2px solid var(--muted); animation: blink 0.8s steps(1) infinite; }
   @keyframes blink { 50% { border-color: transparent; } }
   .typing-tip { color: var(--muted); font-size: 0.85rem; }
+  .llm-note { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.78rem; line-height: 1.5; }
 
   /* 输入区 */
   #inputbar { display: flex; gap: 0.6rem; margin-top: 0.9rem; }
@@ -190,7 +191,7 @@
           <input type="text" id="cfg_base" value="https://api.deepseek.com/v1"></label>
         <label>模型：
           <input type="text" id="cfg_model" value="deepseek-chat"></label>
-        <p class="hint">使用 LLM 兜底请填入自己的 API Key（DeepSeek 或任意 OpenAI 兼容服务），并勾选上方开关。密钥仅保存在本机浏览器 localStorage 中，不会上传到任何服务器。规则回复始终为主，仅当 ELIZA 无话可说（兜底语）时才调用大模型；调用失败自动回退到规则回复。若浏览器拦截跨域请求（CORS），请改用本地代理转发。</p>
+        <p class="hint">使用 LLM 兜底请填入自己的 API Key（DeepSeek 或任意 OpenAI 兼容服务），并勾选上方开关。密钥仅保存在本机浏览器 localStorage 中，不会上传到任何服务器。规则回复始终为主，仅当 ELIZA 无话可说（兜底语）时才调用大模型；调用失败自动回退到规则回复。DeepSeek 官方接口已允许本站直连；若你改用其他 Base URL 且被 CORS 拦截，请改用代理转发。</p>
       </div>
     </details>
   </div>
@@ -257,7 +258,12 @@
   }
 
   ['opt_random','opt_type','opt_llm','cfg_key','cfg_base','cfg_model'].forEach(function (id) {
-    document.getElementById(id).addEventListener('change', saveSet);
+    var el = document.getElementById(id);
+    el.addEventListener('change', saveSet);
+    // 文本框在输入时即保存，避免填完 Key 立刻发送仍读到旧配置。
+    if (id === 'cfg_key' || id === 'cfg_base' || id === 'cfg_model') {
+      el.addEventListener('input', saveSet);
+    }
   });
 
   // ---------- 引擎 ----------
@@ -317,7 +323,7 @@
     '简洁、温暖、不评判。每次回复不超过两句话，每句不超过 25 个字，不要解释自己是 AI。';
 
   function llmReply(userText, done) {
-    if (!settings.llm || !settings.key) { done(null); return; }
+    if (!settings.llm || !settings.key) { done(null, { reason: 'missing-key' }); return; }
     var base = settings.base.replace(/\/+$/, '');
     var messages = [{ role: 'system', content: LLM_SYSTEM }]
       .concat(history.slice(-8))
@@ -340,10 +346,11 @@
     }).then(function (data) {
       clearTimeout(timer);
       var c = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-      done(c ? c.trim() : null);
-    }).catch(function () {
+      if (c) done(c.trim(), null);
+      else done(null, { reason: 'empty-response' });
+    }).catch(function (err) {
       clearTimeout(timer);
-      done(null);
+      done(null, { reason: 'request-failed', error: err });
     });
   }
 
@@ -356,15 +363,18 @@
     history.push({ role: 'user', content: t });
 
     var reply = eliza.transform(t);
+    // 捕获本条消息的 fallback；不能在打字动画回调里再读 eliza.fallback，
+    // 否则用户快速连发下一条时会被共享状态覆盖（竞态）。
+    var shouldUseLlm = eliza.fallback;
     if (eliza.quit) {
       history = [];
       addMsg('eliza', reply, true);
       return;
     }
     var elizaBox = addMsg('eliza', reply, true, function () {
-      if (eliza.fallback && settings.llm) {
+      if (shouldUseLlm && settings.llm) {
         var tip = addTip('思考中……');
-        llmReply(t, function (text) {
+        llmReply(t, function (text, failure) {
           if (tip.parentNode) tip.parentNode.removeChild(tip);
           if (text) {
             var body = elizaBox.querySelector('.body');
@@ -375,6 +385,15 @@
             history.push({ role: 'assistant', content: text });
           } else {
             history.push({ role: 'assistant', content: reply });
+            var note = document.createElement('p');
+            note.className = 'llm-note';
+            note.textContent = failure && failure.reason === 'missing-key'
+              ? '未填写 API Key，已使用规则回复。'
+              : 'LLM 未接入，已使用规则回复。';
+            elizaBox.appendChild(note);
+            if (failure && failure.error) {
+              console.warn('[ELIZA] LLM fallback failed:', failure.error);
+            }
           }
         });
       } else {
