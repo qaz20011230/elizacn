@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ELIZA · 中文版 —— 世界第一个聊天机器人</title>
+<meta name="description" content="ELIZA 中文版：1966 年世界第一个聊天机器人的现代中文重写；规则引擎为主，可选 DeepSeek 兜底。">
+<meta name="theme-color" content="#faf8f3">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%231c1b19'/%3E%3Ctext x='32' y='45' text-anchor='middle' font-family='Georgia,serif' font-size='40' fill='%23faf8f3'%3EE%3C/text%3E%3C/svg%3E">
 <style>
   :root {
     --ink: #1c1b19;
@@ -93,6 +96,23 @@
   @keyframes blink { 50% { border-color: transparent; } }
   .typing-tip { color: var(--muted); font-size: 0.85rem; }
   .llm-note { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.78rem; line-height: 1.5; }
+  .msg.pending .body { color: var(--muted); font-style: italic; }
+  .msg .badge-llm {
+    display: inline-block;
+    margin-left: 0.4rem;
+    padding: 0 0.28rem;
+    border: 1px solid currentColor;
+    border-radius: 2px;
+    font-size: 0.6rem;
+    line-height: 1.5;
+    letter-spacing: 0.08em;
+    opacity: 0.75;
+    vertical-align: 1px;
+  }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+  }
 
   /* 输入区 */
   #inputbar { display: flex; gap: 0.6rem; margin-top: 0.9rem; }
@@ -119,7 +139,13 @@
     cursor: pointer;
   }
   button:hover { border-color: var(--accent); color: var(--accent); }
-  button:disabled { opacity: 0.5; cursor: default; }
+  button:focus-visible, #input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  #input:disabled { opacity: 0.65; }
+  button.reset-armed { border-color: var(--accent); color: var(--accent); }
   #send { background: var(--ink); color: var(--card); border-color: var(--ink); }
   #send:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
 
@@ -144,11 +170,33 @@
     background: var(--paper); color: var(--ink);
   }
   .settings-body .hint { color: var(--muted); font-size: 0.8rem; margin: 0.2rem 0 0; }
+  .settings-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.65rem; }
+  .settings-actions button { padding: 0.35rem 0.8rem; font-size: 0.85rem; }
+  .test-status { font-size: 0.78rem; color: var(--muted); min-height: 1.3em; margin: 0.35rem 0 0; }
+  .test-status.ok { color: var(--eliza); }
+  .test-status.err { color: #a1442e; }
   .note { color: var(--muted); font-size: 0.8rem; margin-top: 0.9rem; }
 
   footer { margin-top: 2.4rem; border-top: 1px solid var(--line); padding-top: 1rem; font-size: 0.82rem; color: var(--muted); }
   footer ol { padding-left: 1.2rem; margin: 0.4rem 0; }
   footer li { margin-bottom: 0.35rem; }
+
+  @media (max-width: 640px) {
+    #inputbar {
+      position: sticky;
+      bottom: 0;
+      z-index: 5;
+      background: var(--paper);
+      padding: 0.55rem 0 0.7rem;
+    }
+    .settings-body label { flex-wrap: wrap; }
+    .settings-body input[type="text"], .settings-body input[type="password"] { max-width: 100%; width: 100%; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    #chat { scroll-behavior: auto; }
+  }
 </style>
 </head>
 <body>
@@ -168,10 +216,11 @@
     <span class="cite">—— Joseph Weizenbaum, <em>ELIZA: A Computer Program For the Study of Natural Language Communication Between Man and Machine</em>, Communications of the ACM 9(1), 1966, p.36–45.</span>
   </blockquote>
 
-  <div id="chat"></div>
+  <div id="chat" role="log" aria-label="对话记录"></div>
+  <div id="a11y-status" class="sr-only" aria-live="polite"></div>
 
-  <form id="inputbar" autocomplete="off">
-    <input id="input" type="text" placeholder="像对心理医生那样，说出你的烦恼……" maxlength="200">
+  <form id="inputbar" autocomplete="off" aria-label="发送消息">
+    <input id="input" type="text" placeholder="像对心理医生那样，说出你的烦恼……" maxlength="200" aria-label="输入你想说的话" autocomplete="off">
     <button id="send" type="submit">发送</button>
   </form>
 
@@ -190,8 +239,13 @@
         <label>Base URL：
           <input type="text" id="cfg_base" value="https://api.deepseek.com/v1"></label>
         <label>模型：
-          <input type="text" id="cfg_model" value="deepseek-chat"></label>
-        <p class="hint">使用 LLM 兜底请填入自己的 API Key（DeepSeek 或任意 OpenAI 兼容服务），并勾选上方开关。密钥仅保存在本机浏览器 localStorage 中，不会上传到任何服务器。规则回复始终为主，仅当 ELIZA 无话可说（兜底语）时才调用大模型；调用失败自动回退到规则回复。DeepSeek 官方接口已允许本站直连；若你改用其他 Base URL 且被 CORS 拦截，请改用代理转发。</p>
+          <input type="text" id="cfg_model" value="deepseek-chat" autocomplete="off"></label>
+        <div class="settings-actions">
+          <button id="test_llm" type="button">测试连接</button>
+          <button id="clear_key" type="button">清除本机 Key</button>
+        </div>
+        <p id="llm_status" class="test-status" role="status"></p>
+        <p class="hint">使用 LLM 兜底请填入自己的 API Key（DeepSeek 或任意 OpenAI 兼容服务），并勾选上方开关。密钥与对话记录仅保存在本机浏览器 localStorage 中，不会上传到任何服务器。规则回复始终为主，仅当 ELIZA 无话可说（兜底语）时才调用大模型；调用失败自动回退到规则回复。DeepSeek 官方接口已允许本站直连；若你改用其他 Base URL 且被 CORS 拦截，请改用代理转发。</p>
       </div>
     </details>
   </div>
@@ -217,13 +271,20 @@
 
   var chat = document.getElementById('chat');
   var inputEl = document.getElementById('input');
+  var sendBtn = document.getElementById('send');
   var demoBtn = document.getElementById('demo');
   var resetBtn = document.getElementById('reset');
+  var testBtn = document.getElementById('test_llm');
+  var clearKeyBtn = document.getElementById('clear_key');
+  var statusEl = document.getElementById('llm_status');
+
+  var HISTORY_KEY = 'elizacn_history_v1';
+  var DEFAULT_KEY = '';
+  var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   // ---------- 设置（localStorage） ----------
   // 请勿在此硬编码 API Key！开源代码中的 Key 会公开泄露。
-  // 用户填入的 Key 仅保存在本机浏览器 localStorage 中。
-  var DEFAULT_KEY = '';
+  // Key 与对话记录仅保存在本机浏览器 localStorage 中。
   function loadSet() {
     var s = {};
     try {
@@ -233,9 +294,12 @@
       s.key = localStorage.getItem('elizacn_key') || DEFAULT_KEY;
       s.base = localStorage.getItem('elizacn_base') || 'https://api.deepseek.com/v1';
       s.model = localStorage.getItem('elizacn_model') || 'deepseek-chat';
-    } catch (e) { s = { random: false, type: true, llm: false, key: DEFAULT_KEY, base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' }; }
+    } catch (e) {
+      s = { random: false, type: true, llm: false, key: DEFAULT_KEY, base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' };
+    }
     return s;
   }
+
   var settings = loadSet();
   document.getElementById('opt_random').checked = settings.random;
   document.getElementById('opt_type').checked = settings.type;
@@ -243,6 +307,15 @@
   document.getElementById('cfg_key').value = settings.key;
   document.getElementById('cfg_base').value = settings.base;
   document.getElementById('cfg_model').value = settings.model;
+
+  var eliza = new ElizaCN(!settings.random);
+  var history = [];
+  var demoRunning = false;
+  var demoToken = 0;
+  var conversationEpoch = 0;
+  var activeControllers = [];
+  var resetArmed = false;
+  var resetTimer = null;
 
   function saveSet() {
     try {
@@ -257,19 +330,50 @@
     eliza.noRandom = !settings.random;
   }
 
-  ['opt_random','opt_type','opt_llm','cfg_key','cfg_base','cfg_model'].forEach(function (id) {
-    var el = document.getElementById(id);
-    el.addEventListener('change', saveSet);
+  ['opt_random', 'opt_type', 'opt_llm', 'cfg_key', 'cfg_base', 'cfg_model'].forEach(function (id) {
+    var input = document.getElementById(id);
+    input.addEventListener('change', saveSet);
     // 文本框在输入时即保存，避免填完 Key 立刻发送仍读到旧配置。
     if (id === 'cfg_key' || id === 'cfg_base' || id === 'cfg_model') {
-      el.addEventListener('input', saveSet);
+      input.addEventListener('input', saveSet);
     }
   });
 
-  // ---------- 引擎 ----------
-  var eliza = new ElizaCN(!settings.random);
-  var history = [];   // LLM 上下文（user/assistant 交替）
-  var demoRunning = false;
+  // ---------- 本地对话恢复 ----------
+  function saveHistory() {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(-200)));
+    } catch (e) { /* 隐私模式/配额不足时静默降级 */ }
+  }
+
+  function loadHistory() {
+    try {
+      var raw = localStorage.getItem(HISTORY_KEY);
+      if (!raw) return null;
+      var data = JSON.parse(raw);
+      if (!Array.isArray(data)) return null;
+      return data.filter(function (m) {
+        return m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content;
+      }).slice(-200);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function clearHistory() {
+    try { localStorage.removeItem(HISTORY_KEY); } catch (e) { /* ignore */ }
+  }
+
+  function announce(text) {
+    var el = document.getElementById('a11y-status');
+    if (el) el.textContent = text;
+  }
+
+  function setStatus(text, kind) {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    statusEl.className = 'test-status' + (kind ? ' ' + kind : '');
+  }
 
   // ---------- 消息渲染 ----------
   function addMsg(who, text, animated, done) {
@@ -286,7 +390,7 @@
     chat.appendChild(box);
     chat.scrollTop = chat.scrollHeight;
 
-    if (animated && settings.type) {
+    if (animated && settings.type && !reduceMotion) {
       var i = 0;
       var timer = setInterval(function () {
         i++;
@@ -301,20 +405,33 @@
     return box;
   }
 
-  function addTip(text) {
-    var box = document.createElement('div');
-    box.className = 'msg eliza';
-    var whoEl = document.createElement('div');
-    whoEl.className = 'who';
-    whoEl.textContent = 'ELIZA';
-    var body = document.createElement('div');
-    body.className = 'body typing-tip';
-    body.textContent = text;
-    box.appendChild(whoEl);
-    box.appendChild(body);
-    chat.appendChild(box);
-    chat.scrollTop = chat.scrollHeight;
+  function addPending() {
+    var box = addMsg('eliza', '思考中……', false);
+    box.classList.add('pending');
+    box.setAttribute('aria-busy', 'true');
+    var body = box.querySelector('.body');
+    if (body) body.classList.add('thinking');
     return box;
+  }
+
+  function addNote(box, text) {
+    var note = document.createElement('p');
+    note.className = 'llm-note';
+    note.setAttribute('role', 'status');
+    note.textContent = text;
+    box.appendChild(note);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  function markLlm(box) {
+    var whoEl = box.querySelector('.who');
+    if (!whoEl) return;
+    var badge = document.createElement('span');
+    badge.className = 'badge-llm';
+    badge.textContent = 'LLM';
+    badge.title = '由大模型生成';
+    badge.setAttribute('aria-label', '由大模型生成');
+    whoEl.appendChild(badge);
   }
 
   // ---------- LLM（DeepSeek，OpenAI 兼容接口） ----------
@@ -322,13 +439,24 @@
     '扮演一位罗杰斯式人本主义心理治疗师。像经典 ELIZA 一样以提问引导来访者自我探索：' +
     '简洁、温暖、不评判。每次回复不超过两句话，每句不超过 25 个字，不要解释自己是 AI。';
 
+  function finishRequest(ctrl, timer, done, text, failure) {
+    clearTimeout(timer);
+    var index = activeControllers.indexOf(ctrl);
+    if (index >= 0) activeControllers.splice(index, 1);
+    done(text, failure || null);
+  }
+
   function llmReply(userText, done) {
-    if (!settings.llm || !settings.key) { done(null, { reason: 'missing-key' }); return; }
+    if (!settings.llm || !settings.key) {
+      done(null, { reason: 'missing-key' });
+      return;
+    }
     var base = settings.base.replace(/\/+$/, '');
     var messages = [{ role: 'system', content: LLM_SYSTEM }]
       .concat(history.slice(-8))
       .concat([{ role: 'user', content: userText }]);
     var ctrl = new AbortController();
+    activeControllers.push(ctrl);
     var timer = setTimeout(function () { ctrl.abort(); }, 20000);
     fetch(base + '/chat/completions', {
       method: 'POST',
@@ -341,108 +469,265 @@
       }),
       signal: ctrl.signal
     }).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.ok) {
+        var error = new Error('HTTP ' + res.status);
+        error.status = res.status;
+        throw error;
+      }
       return res.json();
     }).then(function (data) {
-      clearTimeout(timer);
-      var c = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-      if (c) done(c.trim(), null);
-      else done(null, { reason: 'empty-response' });
-    }).catch(function (err) {
-      clearTimeout(timer);
-      done(null, { reason: 'request-failed', error: err });
+      var content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+      if (content) finishRequest(ctrl, timer, done, content.trim(), null);
+      else finishRequest(ctrl, timer, done, null, { reason: 'empty-response' });
+    }).catch(function (error) {
+      finishRequest(ctrl, timer, done, null, {
+        reason: error && error.name === 'AbortError' ? 'timeout' : 'request-failed',
+        error: error,
+        status: error && error.status
+      });
     });
+  }
+
+  function cancelLlm() {
+    activeControllers.forEach(function (ctrl) { ctrl.abort(); });
+    activeControllers = [];
+  }
+
+  // ---------- 输入状态 ----------
+  function updateSendState() {
+    sendBtn.disabled = !inputEl.value.trim() || demoRunning;
+    inputEl.disabled = demoRunning;
+    sendBtn.setAttribute('aria-disabled', sendBtn.disabled ? 'true' : 'false');
   }
 
   // ---------- 发送 ----------
   function send() {
-    var t = inputEl.value.trim();
-    if (!t || demoRunning) return;
+    var text = inputEl.value.trim();
+    if (!text || demoRunning) return;
     inputEl.value = '';
-    addMsg('you', t, false);
-    history.push({ role: 'user', content: t });
+    updateSendState();
+    addMsg('you', text, false);
+    history.push({ role: 'user', content: text });
+    saveHistory();
+    announce('你：' + text);
 
-    var reply = eliza.transform(t);
-    // 捕获本条消息的 fallback；不能在打字动画回调里再读 eliza.fallback，
-    // 否则用户快速连发下一条时会被共享状态覆盖（竞态）。
+    var reply = eliza.transform(text);
+    // 捕获本条消息自己的 fallback；不能在延迟回调里读共享的 eliza.fallback。
     var shouldUseLlm = eliza.fallback;
+    var epoch = conversationEpoch;
+
     if (eliza.quit) {
       history = [];
+      clearHistory();
       addMsg('eliza', reply, true);
+      announce('ELIZA：' + reply);
+      inputEl.focus();
       return;
     }
-    var elizaBox = addMsg('eliza', reply, true, function () {
-      if (shouldUseLlm && settings.llm) {
-        var tip = addTip('思考中……');
-        llmReply(t, function (text, failure) {
-          if (tip.parentNode) tip.parentNode.removeChild(tip);
-          if (text) {
-            var body = elizaBox.querySelector('.body');
-            if (body) {
-              body.textContent = text;
-              chat.scrollTop = chat.scrollHeight;
-            }
-            history.push({ role: 'assistant', content: text });
-          } else {
-            history.push({ role: 'assistant', content: reply });
-            var note = document.createElement('p');
-            note.className = 'llm-note';
-            note.textContent = failure && failure.reason === 'missing-key'
-              ? '未填写 API Key，已使用规则回复。'
-              : 'LLM 未接入，已使用规则回复。';
-            elizaBox.appendChild(note);
-            if (failure && failure.error) {
-              console.warn('[ELIZA] LLM fallback failed:', failure.error);
-            }
-          }
-        });
-      } else {
-        history.push({ role: 'assistant', content: reply });
+
+    var useLlm = shouldUseLlm && settings.llm && !!settings.key;
+
+    if (useLlm) {
+      var pendingBox = addPending();
+      llmReply(text, function (modelText, failure) {
+        if (epoch !== conversationEpoch) return; // 已重置/开始新会话：丢弃过期回复
+        pendingBox.removeAttribute('aria-busy');
+        var body = pendingBox.querySelector('.body');
+        if (body) body.classList.remove('thinking');
+        if (modelText) {
+          if (body) body.textContent = modelText;
+          markLlm(pendingBox);
+          history.push({ role: 'assistant', content: modelText });
+          saveHistory();
+          announce('ELIZA（大模型）：' + modelText);
+        } else {
+          if (body) body.textContent = reply;
+          addNote(pendingBox, failure && failure.reason === 'missing-key'
+            ? '未填写 API Key，已使用规则回复。'
+            : 'LLM 未接入，已使用规则回复。');
+          history.push({ role: 'assistant', content: reply });
+          saveHistory();
+          announce('ELIZA：' + reply);
+          if (failure && failure.error) console.warn('[ELIZA] LLM fallback failed:', failure.error);
+        }
+        chat.scrollTop = chat.scrollHeight;
+        inputEl.focus();
+      });
+      return;
+    }
+
+    // 规则回复先入 history，再播放动画，避免动画期间发送下一条造成顺序错乱。
+    history.push({ role: 'assistant', content: reply });
+    saveHistory();
+    var box = addMsg('eliza', reply, true, function () {
+      announce('ELIZA：' + reply);
+      if (shouldUseLlm && settings.llm && !settings.key) {
+        addNote(box, '未填写 API Key，已使用规则回复。');
       }
+      inputEl.focus();
     });
   }
 
-  document.getElementById('inputbar').addEventListener('submit', function (e) { e.preventDefault(); send(); });
-  inputEl.focus();
+  document.getElementById('inputbar').addEventListener('submit', function (event) {
+    event.preventDefault();
+    send();
+  });
+  inputEl.addEventListener('input', updateSendState);
 
   // ---------- 复现 1966 年示范对话 ----------
   demoBtn.addEventListener('click', function () {
     if (demoRunning) return;
+    disarmReset();
+    conversationEpoch++;
+    demoToken++;
+    var token = demoToken;
+    cancelLlm();
     demoRunning = true;
     demoBtn.disabled = true;
+    updateSendState();
     eliza.reset();
     history = [];
+    clearHistory();
     chat.innerHTML = '';
     addMsg('eliza', eliza.getInitial(), true, next);
 
     var i = 0;
     function next() {
+      if (token !== demoToken || !demoRunning) return;
       if (i >= cnExampleDialogue.length) {
         demoRunning = false;
         demoBtn.disabled = false;
+        updateSendState();
+        inputEl.focus();
         return;
       }
-      var t = cnExampleDialogue[i++];
-      addMsg('you', t, false);
-      var r = eliza.transform(t);
-      history.push({ role: 'user', content: t });
-      history.push({ role: 'assistant', content: r });
-      addMsg('eliza', r, true, function () { setTimeout(next, 350); });
+      var text = cnExampleDialogue[i++];
+      addMsg('you', text, false);
+      var reply = eliza.transform(text);
+      history.push({ role: 'user', content: text });
+      history.push({ role: 'assistant', content: reply });
+      saveHistory();
+      addMsg('eliza', reply, true, function () { setTimeout(next, 350); });
     }
   });
 
-  // ---------- 重置 ----------
-  resetBtn.addEventListener('click', function () {
+  // ---------- 重置（二次确认） ----------
+  function disarmReset() {
+    resetArmed = false;
+    if (resetTimer) { clearTimeout(resetTimer); resetTimer = null; }
+    resetBtn.textContent = '重置';
+    resetBtn.classList.remove('reset-armed');
+  }
+
+  function resetConversation() {
+    conversationEpoch++;
+    demoToken++;
+    demoRunning = false;
+    demoBtn.disabled = false;
+    cancelLlm();
+    disarmReset();
     eliza.reset();
     history = [];
+    clearHistory();
     chat.innerHTML = '';
     addMsg('eliza', eliza.getInitial(), false);
+    announce('对话已重置。');
+    updateSendState();
     inputEl.focus();
+  }
+
+  resetBtn.addEventListener('click', function () {
+    if (demoRunning) {
+      resetConversation();
+      return;
+    }
+    if (!resetArmed) {
+      resetArmed = true;
+      resetBtn.textContent = '再次点击确认';
+      resetBtn.classList.add('reset-armed');
+      resetTimer = setTimeout(disarmReset, 4000);
+      return;
+    }
+    resetConversation();
   });
 
-  // 初始问候
-  addMsg('eliza', eliza.getInitial(), true);
+  // ---------- 设置：测试连接 / 清除 Key ----------
+  testBtn.addEventListener('click', function () {
+    saveSet();
+    if (!settings.key) {
+      setStatus('请先填写 API Key。', 'err');
+      document.getElementById('cfg_key').focus();
+      return;
+    }
+    var base = settings.base.replace(/\/+$/, '');
+    if (!base) {
+      setStatus('请填写 Base URL。', 'err');
+      return;
+    }
+    setStatus('测试中……', '');
+    testBtn.disabled = true;
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 15000);
+    fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + settings.key },
+      body: JSON.stringify({
+        model: settings.model,
+        messages: [{ role: 'user', content: 'ping' }],
+        temperature: 0,
+        max_tokens: 1
+      }),
+      signal: ctrl.signal
+    }).then(function (res) {
+      if (!res.ok) {
+        var error = new Error('HTTP ' + res.status);
+        error.status = res.status;
+        throw error;
+      }
+      return res.json();
+    }).then(function (data) {
+      setStatus('连接成功 · ' + ((data && data.model) || settings.model), 'ok');
+    }).catch(function (error) {
+      var message;
+      if (error && error.name === 'AbortError') message = '连接超时。';
+      else if (error && error.status === 401) message = 'HTTP 401：Key 无效或未授权。';
+      else if (error && error.status === 402) message = 'HTTP 402：余额或额度不足。';
+      else if (error && error.status) message = 'HTTP ' + error.status + '。';
+      else message = '网络或 CORS 失败。';
+      setStatus('连接失败 · ' + message, 'err');
+    }).then(function () {
+      clearTimeout(timer);
+      testBtn.disabled = false;
+    });
+  });
+
+  clearKeyBtn.addEventListener('click', function () {
+    document.getElementById('cfg_key').value = '';
+    saveSet();
+    setStatus('已清除本机 Key。', 'ok');
+    document.getElementById('cfg_key').focus();
+  });
+
+  // ---------- 恢复 / 初始化 ----------
+  function restoreConversation() {
+    var saved = loadHistory();
+    if (!saved || saved.length === 0) {
+      addMsg('eliza', eliza.getInitial(), true);
+      return;
+    }
+    history = saved;
+    saved.forEach(function (message) {
+      addMsg(message.role === 'user' ? 'you' : 'eliza', message.content, false);
+    });
+    chat.scrollTop = chat.scrollHeight;
+    announce('已恢复上次对话。');
+  }
+
+  restoreConversation();
+  updateSendState();
+  inputEl.focus();
 })();
+
 </script>
 </body>
 </html>
