@@ -2,6 +2,8 @@
 
 世界第一个聊天机器人 **ELIZA**（Joseph Weizenbaum, MIT, 1966）的现代中文重写版。
 
+> **线上体验：** [eliza.liang.world](https://eliza.liang.world)
+
 纯静态、零依赖、双击即用：完整保留 1966 年规则引擎的机制与精神，针对中文无空格特性重写为**词典分词 + token 级模式匹配**，并可选接入 DeepSeek 等 OpenAI 兼容大模型作兜底回复。
 
 ## 特性
