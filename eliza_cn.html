@@ -245,7 +245,7 @@
           <button id="clear_key" type="button">清除本机 Key</button>
         </div>
         <p id="llm_status" class="test-status" role="status"></p>
-        <p class="hint">使用 LLM 兜底请填入自己的 API Key（DeepSeek 或任意 OpenAI 兼容服务），并勾选上方开关。密钥与对话记录仅保存在本机浏览器 localStorage 中，不会上传到任何服务器。规则回复始终为主，仅当 ELIZA 无话可说（兜底语）时才调用大模型；调用失败自动回退到规则回复。DeepSeek 官方接口已允许本站直连；若你改用其他 Base URL 且被 CORS 拦截，请改用代理转发。</p>
+        <p class="hint">使用 LLM 兜底请填入自己的 API Key（DeepSeek 或任意 OpenAI 兼容服务），并勾选上方开关。密钥与对话记录仅保存在本机浏览器 localStorage 中，不会上传到任何服务器。规则回复始终为主，仅当 ELIZA 无话可说（兜底语）时才调用大模型；调用失败自动回退到规则回复。Base URL 填到 /v1 即可；若粘贴了完整的 /chat/completions 地址会自动纠正。DeepSeek 官方接口已允许本站直连；若你改用其他 Base URL 且被 CORS 拦截，请改用代理转发。</p>
       </div>
     </details>
   </div>
@@ -318,15 +318,24 @@
   var resetTimer = null;
 
   function saveSet() {
+    // 始终以当前输入框为准；即使 localStorage 不可写（隐私模式），本次设置仍生效。
+    var next = {
+      random: document.getElementById('opt_random').checked,
+      type: document.getElementById('opt_type').checked,
+      llm: document.getElementById('opt_llm').checked,
+      key: document.getElementById('cfg_key').value.trim(),
+      base: document.getElementById('cfg_base').value.trim(),
+      model: document.getElementById('cfg_model').value.trim()
+    };
     try {
-      localStorage.setItem('elizacn_random', document.getElementById('opt_random').checked ? '1' : '0');
-      localStorage.setItem('elizacn_type', document.getElementById('opt_type').checked ? '1' : '0');
-      localStorage.setItem('elizacn_llm', document.getElementById('opt_llm').checked ? '1' : '0');
-      localStorage.setItem('elizacn_key', document.getElementById('cfg_key').value.trim());
-      localStorage.setItem('elizacn_base', document.getElementById('cfg_base').value.trim());
-      localStorage.setItem('elizacn_model', document.getElementById('cfg_model').value.trim());
+      localStorage.setItem('elizacn_random', next.random ? '1' : '0');
+      localStorage.setItem('elizacn_type', next.type ? '1' : '0');
+      localStorage.setItem('elizacn_llm', next.llm ? '1' : '0');
+      localStorage.setItem('elizacn_key', next.key);
+      localStorage.setItem('elizacn_base', next.base);
+      localStorage.setItem('elizacn_model', next.model);
     } catch (e) { /* ignore */ }
-    settings = loadSet();
+    settings = next;
     eliza.noRandom = !settings.random;
   }
 
@@ -414,6 +423,16 @@
     return box;
   }
 
+  function llmFailureNote(failure) {
+    if (failure && failure.reason === 'missing-key') return '未填写 API Key，已使用规则回复。';
+    if (failure && failure.reason === 'missing-base') return '未填写 Base URL，已使用规则回复。';
+    if (failure && failure.reason === 'timeout') return 'LLM 请求超时，已使用规则回复。';
+    if (failure && failure.status === 401) return 'API Key 无效或未授权，已使用规则回复。';
+    if (failure && failure.status === 402) return 'DeepSeek 余额或额度不足，已使用规则回复。';
+    if (failure && failure.status === 404) return 'Base URL 可能不正确（默认应为 https://api.deepseek.com/v1），已使用规则回复。';
+    return 'LLM 未接入，已使用规则回复。';
+  }
+
   function addNote(box, text) {
     var note = document.createElement('p');
     note.className = 'llm-note';
@@ -435,6 +454,15 @@
   }
 
   // ---------- LLM（DeepSeek，OpenAI 兼容接口） ----------
+  function normalizeBase(raw) {
+    var base = String(raw || '').trim().replace(/\/+$/, '');
+    if (!base) return '';
+    // 允许用户直接粘贴完整的 Chat Completions 地址；避免重复拼接。
+    base = base.replace(/\/chat\/completions$/i, '');
+    if (/^https?:\/\/api\.deepseek\.com$/i.test(base)) base += '/v1';
+    return base;
+  }
+
   var LLM_SYSTEM = '你叫 ELIZA，是世界上第一个聊天机器人（1966，Joseph Weizenbaum 制作）的现代中文版，' +
     '扮演一位罗杰斯式人本主义心理治疗师。像经典 ELIZA 一样以提问引导来访者自我探索：' +
     '简洁、温暖、不评判。每次回复不超过两句话，每句不超过 25 个字，不要解释自己是 AI。';
@@ -451,7 +479,8 @@
       done(null, { reason: 'missing-key' });
       return;
     }
-    var base = settings.base.replace(/\/+$/, '');
+    var base = normalizeBase(settings.base);
+    if (!base) { done(null, { reason: 'missing-base' }); return; }
     var messages = [{ role: 'system', content: LLM_SYSTEM }]
       .concat(history.slice(-8))
       .concat([{ role: 'user', content: userText }]);
@@ -502,6 +531,7 @@
 
   // ---------- 发送 ----------
   function send() {
+    saveSet(); // 以当前输入框为准，兼容浏览器自动填充不触发 input 的情况
     var text = inputEl.value.trim();
     if (!text || demoRunning) return;
     inputEl.value = '';
@@ -542,9 +572,7 @@
           announce('ELIZA（大模型）：' + modelText);
         } else {
           if (body) body.textContent = reply;
-          addNote(pendingBox, failure && failure.reason === 'missing-key'
-            ? '未填写 API Key，已使用规则回复。'
-            : 'LLM 未接入，已使用规则回复。');
+          addNote(pendingBox, llmFailureNote(failure));
           history.push({ role: 'assistant', content: reply });
           saveHistory();
           announce('ELIZA：' + reply);
@@ -659,7 +687,7 @@
       document.getElementById('cfg_key').focus();
       return;
     }
-    var base = settings.base.replace(/\/+$/, '');
+    var base = normalizeBase(settings.base);
     if (!base) {
       setStatus('请填写 Base URL。', 'err');
       return;
@@ -692,6 +720,7 @@
       if (error && error.name === 'AbortError') message = '连接超时。';
       else if (error && error.status === 401) message = 'HTTP 401：Key 无效或未授权。';
       else if (error && error.status === 402) message = 'HTTP 402：余额或额度不足。';
+      else if (error && error.status === 404) message = 'HTTP 404：Base URL 可能不正确（默认应为 https://api.deepseek.com/v1）。';
       else if (error && error.status) message = 'HTTP ' + error.status + '。';
       else message = '网络或 CORS 失败。';
       setStatus('连接失败 · ' + message, 'err');
